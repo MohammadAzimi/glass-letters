@@ -1,0 +1,24 @@
+{
+  "game": {
+    "render": {
+      "crate": "glass-letters-render",
+      "hooks": "Passes",
+      "shaders": "shaders::SHADERS"
+    },
+    "audio": true,
+    "crate": "glass-letters-logic",
+    "type": "GlassLetters"
+  },
+  "gpu": {
+    "shaderRoots": [
+      "render/shaders"
+    ]
+  },
+  "audio_session": "ambient",
+  "background_color": "#b1add0",
+  "theme_color": "#b1add0",
+  "app": {
+    "id": "com.exact.glass-letters",
+    "name": "Glass Letters"
+  }
+}

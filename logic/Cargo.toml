@@ -1,0 +1,11 @@
+[package]
+name = "glass-letters-logic"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+workspace = "../.shells"
+
+[dependencies]
+exact-game.workspace = true
+exact-game-physics.workspace = true

@@ -1,0 +1,9 @@
+{
+  "game": "glass-letters",
+  "ticks": {},
+  "saves": {},
+  "hosts": [],
+  "generated": "bun game/prove.mjs glass-letters",
+  "at": "unverified",
+  "help": "First baseline: bun game/prove.mjs glass-letters; changed golden: add --repin. Empty pins fail ordinary proofs."
+}

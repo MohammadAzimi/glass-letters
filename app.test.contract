@@ -1,0 +1,21 @@
+test "The E opens directly and the BERRY preview is reversible"
+  expect tree has "world"
+  expect state berry == false
+  clock +1000
+  expect tree has "studio-controls"
+  tap "switch-scene"
+  expect state berry == true
+  clock +1000
+  tap "switch-scene"
+  expect state berry == false
+
+test "The studio controls shake, reset and mute"
+  clock +1000
+  tap "shake"
+  expect state shake == 1
+  tap "sound"
+  expect state muted == true
+  tap "reset"
+  expect state reset == true
+  clock +1000
+  expect state muted == true

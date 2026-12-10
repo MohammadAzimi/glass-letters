@@ -1,0 +1,38 @@
+/target/
+/dist/
+/dist.previous/
+/dist.*
+/artifacts/
+/.exact/
+/.shells/
+/app.contract.d.ts
+/assets/
+/.baked-assets.json
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+.envrc
+.direnv/
+.netrc
+.npmrc
+.aws/
+.ssh/
+.cargo/credentials
+.cargo/credentials.toml
+
+# Private keys and signing material
+*.key
+*.pem
+*.p12
+*.p8
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+*.provisionprofile
+
+# Local editor and system state
+xcuserdata/
+.DS_Store

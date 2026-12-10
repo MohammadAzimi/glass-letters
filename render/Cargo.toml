@@ -1,0 +1,16 @@
+[package]
+name = "glass-letters-render"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+workspace = "../.shells"
+
+[dependencies]
+exact-game-render.workspace = true
+exact-gpu.workspace = true
+
+glass-letters-logic = { path = "../logic" }
+bytemuck = { version = "1", features = ["derive"] }
+
+[build-dependencies]
+exact-gpu-reflect.workspace = true
