@@ -10,6 +10,7 @@ Install Bun 1.4.2 or newer, Rust 1.100.1 with the iOS simulator target, Xcode, a
 git clone https://github.com/expo/exact.git ../exact
 git -C ../exact checkout --detach 0a871189d999e70bf335485f6d9fd23ac0111628
 export EXACT="$(cd ../exact && pwd)"
+bun "$EXACT/scripts/exact.mjs" setup
 bun "$EXACT/scripts/exact.mjs" setup --check --platform ios
 bun exact.mjs ios --run
 ```
@@ -18,11 +19,11 @@ bun exact.mjs ios --run
 
 With a booted simulator, `bun exact.mjs test ios` runs the Contract tests. Run `bun proof.mjs` for real taps, drag, audio-event checks, and both scene captures on a portrait iPhone simulator. Use `bun exact.mjs ios --device --run` on a provisioned, signed iPhone.
 
-Run the hostless geometry, replay, and collision tests with the generated app workspace:
+Generate the app workspace, then run the hostless geometry, replay, and collision tests. Cargo initializes the generated lockfile on the first run.
 
 ```sh
 bun exact.mjs shells
-(cd .shells && cargo test --locked --offline --profile host-dev -p glass-letters-logic)
+(cd .shells && cargo test --profile host-dev -p glass-letters-logic)
 ```
 
 The pinned SDK's cross-host proof runner currently stops at its art-bake lockfile. The simulator proof drives the built app directly and saves its images to `artifacts/ios-proof/`.
