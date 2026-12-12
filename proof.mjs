@@ -59,8 +59,10 @@ const replies = await drive([
   "clock +120",
   "state world",
   "state world:camera",
+  `screenshot ${resolve(out, "orbit.png")}`,
   "tap shake",
   "clock +320",
+  `screenshot ${resolve(out, "shake.png")}`,
   "state world",
   "logs",
   "tap sound",
@@ -70,6 +72,7 @@ const replies = await drive([
   "tap reset",
   "clock +900",
   "state world",
+  `screenshot ${resolve(out, "reset.png")}`,
   "tap switch-scene",
   "clock +1500",
   "state world",
@@ -80,6 +83,12 @@ const [initial, tap, gap, orbit, shake, muted, reset, word] = replies
   .filter(reply => reply.world?.published).map(reply => reply.world);
 const [beforeTap, afterTap, wordEntities] = replies.filter(reply => Array.isArray(reply.entities));
 const [beforeOrbit, afterOrbit] = replies.filter(reply => reply.entity?.name === "camera");
+await Bun.write(resolve(out, "capture.json"), JSON.stringify({
+  canvas: { w, h }, settledMs: 1500,
+  camera: beforeOrbit.entity.components.Transform,
+  orbitCamera: afterOrbit.entity.components.Transform,
+  fruit: Object.fromEntries(poses(beforeTap)),
+}, null, 2));
 const soundStarted = replies
   .filter(reply => Array.isArray(reply.world))
   .flatMap(reply => reply.world.flatMap(entry => entry.lines ?? []))

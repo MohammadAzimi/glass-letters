@@ -15,8 +15,8 @@
     ]
   },
   "audio_session": "ambient",
-  "background_color": "#b1add0",
-  "theme_color": "#b1add0",
+  "background_color": "#b5b1d6",
+  "theme_color": "#b5b1d6",
   "app": {
     "id": "com.exact.glass-letters",
     "name": "Glass Letters"

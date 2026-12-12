@@ -92,7 +92,11 @@ fn packed_berries_are_contained_after_repeated_shaking() {
             let world = sim.world();
             let presentation = world.resource::<Presentation>();
             assert_eq!(presentation.glyphs.len(), if word { 5 } else { 1 });
-            assert!(presentation.berries.len() > if word { 150 } else { 55 });
+            if word {
+                assert!(presentation.berries.len() > 150);
+            } else {
+                assert!((38..=41).contains(&presentation.berries.len()));
+            }
         }
         for cycle in 0..4 {
             sim.tap("Space");

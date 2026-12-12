@@ -12,8 +12,8 @@ style StudioButton
   height=44
   padding=0
   border-radius=22
-  background-color="#f7f1f3bb"
-  color="#32273f"
+  background-color="transparent"
+  color="#3e2d51"
 
 component GlassLetters
   state berry = false
@@ -36,10 +36,10 @@ component GlassLetters
     muted = not muted
 
   view
-    main width="100%" height="100%" position="relative" -exact-safe-area-ignore="container top bottom" background-color="#b1add0"
+    main width="100%" height="100%" position="relative" -exact-safe-area-ignore="container top bottom" background-color="#b5b1d6"
       canvas surface=world(berry=berry, reduced_motion=viewport.prefersReducedMotion, muted=muted, reset=reset, shake=shake) width="100%" height="100%" position="relative" role="group" aria-label=(berry ? "BERRY glass sculpture" : "Glass letter E with berries") testId="world"
         if studio.presented
-          row position="absolute" right=14 bottom="calc(12px + var(--exact-owner-safe-area-inset-bottom, 10px))" gap=7 role="group" aria-label="Sculpture controls" testId="studio-controls"
+          row position="absolute" left="50%" translate="-50% 0" bottom="calc(12px + var(--exact-owner-safe-area-inset-bottom, 10px))" gap=2 padding=4 border-radius=28 border="1px solid #ffffff99" background-color="#f9f2f7d9" box-shadow="0 6px 20px #49376424" role="group" aria-label="Sculpture controls" testId="studio-controls"
             button class=StudioButton press=shakeScene aria-label="Shake berries" testId="shake"
               image "symbol:activity"
             button class=StudioButton press=resetScene aria-label="Reset sculpture" testId="reset"

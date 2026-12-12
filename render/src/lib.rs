@@ -1,6 +1,8 @@
 //! The glass studio. Exact owns the camera, frame attachments and composition.
 mod berry;
+mod dew;
 mod gpu;
+mod lighting;
 
 pub mod shaders {
     include!(concat!(env!("OUT_DIR"), "/shaders.rs"));
@@ -14,7 +16,7 @@ use exact_game_render::{
     FrameView, FrameWork, HookGpu, HookWork, Hooks, Needs, RenderError, RenderWorld, SceneCopy,
 };
 use glass_letters_logic::{
-    glyph::{glyph_geometry, FLOOR, HEIGHT},
+    glyph::{glyph_geometry, FLOOR, HALF_DEPTH, HEIGHT, WALL},
     Glyph, Presentation,
 };
 use gpu::{Geometry, InstanceBuffer, Resources, Target};
@@ -25,6 +27,7 @@ pub(crate) struct Vertex {
     position: [f32; 3],
     normal: [f32; 3],
     detail: f32,
+    skin: [f32; 2],
 }
 
 impl Vertex {
@@ -33,6 +36,7 @@ impl Vertex {
             position: position.to_array(),
             normal: normal.to_array(),
             detail,
+            skin: [0.0; 2],
         }
     }
 }
@@ -50,6 +54,8 @@ pub(crate) struct Instance {
     y: [f32; 4],
     z: [f32; 4],
     position: [f32; 4],
+    visibility: [f32; 4],
+    bounce: [f32; 4],
 }
 
 impl Instance {
@@ -57,7 +63,14 @@ impl Instance {
         let [mut x, mut y, z, position] = matrix.to_cols_array_2d();
         x[3] = kind;
         y[3] = variation;
-        Self { x, y, z, position }
+        Self {
+            x,
+            y,
+            z,
+            position,
+            visibility: [0., 0., 0., 1.],
+            bounce: [0., 0., 0., 1.],
+        }
     }
 }
 
@@ -70,21 +83,36 @@ pub(crate) struct Globals {
     linear_depth: [f32; 4],
     screen_floor: [f32; 4],
     shadow_region: [f32; 4],
+    optics: [f32; 4],
 }
 
 impl Globals {
-    fn new(view: &FrameView<'_>, horizontal: [f32; 2]) -> Self {
+    fn new(view: &FrameView<'_>, horizontal: [f32; 2], preview: bool) -> Self {
         let projection = view.frame.proj * view.frame.view;
-        let [left, right] = horizontal;
+
         Self {
             view_projection: projection.to_cols_array_2d(),
             inverse_view_projection: projection.inverse().to_cols_array_2d(),
             camera: view.frame.camera_position.extend(1.0).to_array(),
             linear_depth: (-view.frame.view.row(2)).to_array(),
             screen_floor: [view.pixels.0 as f32, view.pixels.1 as f32, FLOOR, HEIGHT],
-            shadow_region: [left - 6.0, -2.0, (right - left + 9.0).recip(), 0.125],
+            shadow_region: atlas_bounds(horizontal),
+            optics: [WALL, if preview { 1.0 } else { 0.0 }, HALF_DEPTH, 0.0],
         }
     }
+}
+
+fn atlas_bounds([left, right]: [f32; 2]) -> [f32; 4] {
+    use lighting::KEY;
+    let dx = -HEIGHT * KEY.x / KEY.y;
+    let dz = -HEIGHT * KEY.z / KEY.y;
+    let pad = 0.48;
+    [
+        left + dx.min(0.) - pad,
+        dz.min(0.) - HALF_DEPTH - pad,
+        (right - left + dx.abs() + 2. * pad).recip(),
+        (dz.abs() + 2. * (HALF_DEPTH + pad)).recip(),
+    ]
 }
 
 #[derive(Default)]
@@ -136,6 +164,10 @@ struct Scene {
     berry_meshes: Option<[Geometry; 2]>,
     glyphs: Vec<Glyph>,
     glass: Instances,
+    drops: Instances,
+    drop_mesh: Option<Geometry>,
+    neighborhoods: Vec<lighting::Neighborhood>,
+    preview: bool,
     fruit: [Instances; 2],
     entities: Vec<Entity>,
     shadow_dirty: bool,
@@ -154,23 +186,27 @@ impl Scene {
         self.entities.clear();
         self.glyphs.clear();
         self.glass.next.clear();
+        self.drops.next.clear();
         for fruit in &mut self.fruit {
             fruit.next.clear();
         }
         self.horizontal = [-1.5, 1.5];
         if let Some(presentation) = world.resource::<Presentation>() {
-            for glyph in &presentation.glyphs {
+            self.preview = presentation.berry;
+            self.neighborhoods
+                .resize_with(presentation.glyphs.len(), Default::default);
+            for (slot, glyph) in presentation.glyphs.iter().enumerate() {
+                self.neighborhoods[slot].next.clear();
                 self.ensure_glyph(gpu.device, glyph.glyph, work, frame);
                 self.glyphs.push(glyph.glyph);
                 let origin = Vec3::from_array(glyph.origin);
                 let half_width = 0.5 * glyph.glyph.width();
                 self.horizontal[0] = self.horizontal[0].min(origin.x - half_width);
                 self.horizontal[1] = self.horizontal[1].max(origin.x + half_width);
-                self.glass.next.push(Instance::new(
-                    Mat4::from_translation(origin),
-                    0.0,
-                    half_width,
-                ));
+                let mut glass = Instance::new(Mat4::from_translation(origin), 0.0, half_width);
+                glass.z[3] = slot as f32;
+                self.glass.next.push(glass);
+                dew::append(glyph.glyph, origin, slot, &mut self.drops.next);
             }
             for fruit in &presentation.berries {
                 if !world.is_visible(fruit.entity) {
@@ -184,21 +220,47 @@ impl Scene {
                     continue;
                 };
                 let variation = fruit.variation.clamp(0.0, 1.0);
-                let orientation = Quat::from_rotation_y(variation * 5.38)
-                    * Quat::from_rotation_x(variation * 2.45 + 0.45)
-                    * Quat::from_rotation_z(variation * 3.71);
+                let orientation = if presentation.berry {
+                    Quat::from_rotation_y(variation * 5.38)
+                        * Quat::from_rotation_x(variation * 2.45 + 0.45)
+                        * Quat::from_rotation_z(variation * 3.71)
+                } else {
+                    Quat::IDENTITY
+                };
+                let visual_radius = fruit.radius * if presentation.berry { 1.0 } else { 1.06 };
                 let transform = pose
                     * Mat4::from_scale_rotation_translation(
-                        Vec3::splat(fruit.radius),
+                        Vec3::splat(visual_radius),
                         orientation,
                         Vec3::ZERO,
                     );
                 let kind = usize::from(fruit.raspberry);
+                let slot = fruit.slot as usize;
+                self.neighborhoods[slot].next.push(lighting::Fruit {
+                    center: transform.w_axis.truncate()
+                        - Vec3::from_array(presentation.glyphs[slot].origin),
+                    radius: visual_radius,
+                    kind,
+                    index: self.fruit[kind].next.len(),
+                });
                 self.fruit[kind]
                     .next
                     .push(Instance::new(transform, kind as f32 + 1.0, variation));
             }
+            for (neighbors, &glyph) in self.neighborhoods.iter_mut().zip(&self.glyphs) {
+                neighbors.apply(glyph, &mut self.fruit);
+            }
         }
+        if self.drop_mesh.is_none() {
+            self.drop_mesh = Some(upload_mesh(
+                gpu.device,
+                "pendant water bead",
+                &dew::mesh(),
+                work,
+                frame,
+            ));
+        }
+        self.drops.upload(gpu, work, frame);
         if self.berry_meshes.is_none() {
             self.berry_meshes = Some([
                 upload_mesh(
@@ -242,6 +304,7 @@ impl Scene {
                 position,
                 normal,
                 detail: 0.0,
+                skin: [0.0; 2],
             })
             .collect();
         let data = MeshData {
@@ -324,12 +387,12 @@ impl Hooks for Passes {
         if self.pipeline_key != Some(key) {
             self.pipeline_key = Some(key);
             self.pipeline_epoch = self.pipeline_epoch.wrapping_add(1);
-            self.work.pipelines += 4;
+            self.work.pipelines += 6;
             self.scene.shadow_dirty = true;
         }
         let resources = self.resources.get_or_insert_with(|| {
             self.work.buffers += 1;
-            self.work.textures += 1;
+            self.work.textures += 2;
             self.scene.shadow_dirty = true;
             Resources::new(gpu.device)
         });
@@ -338,7 +401,7 @@ impl Hooks for Passes {
         });
         self.scene
             .extract(gpu, view, world, &mut self.work, &mut self.frame);
-        let globals = Globals::new(view, self.scene.horizontal);
+        let globals = Globals::new(view, self.scene.horizontal, self.scene.preview);
         self.frame.upload_bytes += resources.uniforms(gpu.queue, &globals);
         let [blackberries, raspberries] =
             self.scene.fruit.each_ref().map(|fruit| fruit.values.len());
@@ -401,7 +464,7 @@ impl Hooks for Passes {
         };
         let resources = self.resources.as_ref().unwrap();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("project letter and fruit shadows"),
+            label: Some("project studio shadows and floor reflections"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &resources.shadow,
                 resolve_target: None,
@@ -413,11 +476,37 @@ impl Hooks for Passes {
             })],
             ..Default::default()
         });
+        gpu::set_atlas_viewport(&mut pass, false);
         pass.set_pipeline(&pipelines.shadow);
         pass.set_bind_group(0, &resources.globals, &[]);
         let mut offscreen = FrameWork::default();
         self.scene.draw_glass(&mut pass, &mut offscreen);
         self.scene.draw_fruit(&mut pass, &mut offscreen);
+        gpu::set_atlas_viewport(&mut pass, true);
+        pass.set_pipeline(&pipelines.reflection);
+        self.scene.draw_glass(&mut pass, &mut offscreen);
+        drop(pass);
+        // Keep the contact and spectral edge masks sharp. Only the broad
+        // lighting samples this low resolution, world-locked prefilter.
+        let mut blur = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("prefilter projected shadow"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &resources.penumbra,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        blur.set_pipeline(&pipelines.blur);
+        blur.set_bind_group(0, &resources.globals, &[]);
+        blur.set_bind_group(1, &resources.blur_inputs, &[]);
+        blur.draw(0..3, 0..1);
+        self.frame.draws += offscreen.draws + 1;
+        self.frame.triangles += offscreen.triangles + 1;
         self.scene.shadow_dirty = false;
         Ok(())
     }
@@ -462,7 +551,60 @@ impl Hooks for Passes {
         pass.set_bind_group(0, &resources.globals, &[]);
         pass.set_bind_group(1, resources.scene_inputs(scene_copy), &[]);
         self.scene.draw_glass(pass, &mut self.frame);
-        self.frame.items += self.scene.glyphs.len() as u64;
+        if let Some(mesh) = &self.scene.drop_mesh {
+            count(self.scene.drops.draw_all(mesh, pass), &mut self.frame);
+        }
+        self.frame.items += (self.scene.glyphs.len() + self.scene.drops.values.len()) as u64;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glass_letters_logic::WordSpec;
+
+    #[test]
+    fn procedural_meshes_are_repeatable_and_fit_the_original_envelopes() {
+        for (generate, limit) in [
+            (berry::blackberry as fn() -> MeshData, 1.084),
+            (berry::raspberry, 1.113),
+            (dew::mesh, 1.81),
+        ] {
+            let first = generate();
+            let second = generate();
+            assert_eq!(first.indices, second.indices);
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&first.vertices),
+                bytemuck::cast_slice::<_, u8>(&second.vertices)
+            );
+            for v in &first.vertices {
+                assert!(Vec3::from_array(v.position).length() <= limit);
+                assert!((Vec3::from_array(v.normal).length() - 1.).abs() < 1e-4);
+                assert!(v.skin.iter().all(|n| n.is_finite()));
+            }
+            assert!(first
+                .indices
+                .iter()
+                .all(|i| (*i as usize) < first.vertices.len()));
+        }
+    }
+
+    #[test]
+    fn projected_glyphs_leave_room_for_the_shadow_filter() {
+        use lighting::KEY;
+        for spec in [WordSpec::LETTER_E, WordSpec::BERRY] {
+            let layout = spec.layout().collect::<Vec<_>>();
+            let span = layout.last().map(|(g, x)| x + 0.5 * g.width()).unwrap();
+            let [left, near, sx, sz] = atlas_bounds([-span, span]);
+            for (g, x) in layout {
+                for &[px, py, pz] in &glyph_geometry(g).glass.positions {
+                    let t = (py - FLOOR) / KEY.y;
+                    let u = (px + x - t * KEY.x - left) * sx;
+                    let v = (pz - t * KEY.z - near) * sz;
+                    assert!(u.min(1. - u) / sx > 0.3 && v.min(1. - v) / sz > 0.3);
+                }
+            }
+        }
     }
 }

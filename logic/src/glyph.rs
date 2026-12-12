@@ -6,7 +6,7 @@ use exact_game::{Data, Vec2, Vec3};
 pub const HEIGHT: f32 = 4.12;
 pub const FLOOR: f32 = -HEIGHT * 0.5;
 pub const HALF_DEPTH: f32 = 0.58;
-const WALL: f32 = 0.087;
+pub const WALL: f32 = 0.087;
 const OUTER_BEVEL: f32 = 0.105;
 const INNER_BEVEL: f32 = 0.055;
 const EPS: f32 = 0.00001;
@@ -24,7 +24,7 @@ impl Glyph {
     pub fn width(self) -> f32 {
         match self {
             Self::B => 3.04,
-            Self::E => 2.98,
+            Self::E => 2.82,
             Self::R => 3.19,
             Self::Y => 3.43,
         }
@@ -205,6 +205,22 @@ impl GlyphGeometry {
             })
     }
 
+    /// Distance to the nearest side or cap of the extruded inner profile.
+    /// Used for soft contact lighting. The small inner fillet is approximated.
+    pub fn cavity_clearance(&self, center: Vec3) -> f32 {
+        let p = center.truncate();
+        let cap = (HALF_DEPTH - WALL - center.z.abs()).max(0.0);
+        let mut d2 = cap * cap;
+        for ring in &self.middle {
+            for (a, b) in edges(ring) {
+                let ab = b - a;
+                let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
+                d2 = d2.min(p.distance_squared(a + t * ab));
+            }
+        }
+        exact_game::math::sqrt(d2)
+    }
+
     pub(crate) fn hit_glass(&self, origin: Vec3, direction: Vec3) -> Option<(f32, Vec3)> {
         self.outer.ray(origin, direction)
     }
@@ -256,18 +272,18 @@ fn profile(glyph: Glyph) -> Vec<Vec<Vec2>> {
     let v = Vec2::new;
     let mut rings = match glyph {
         Glyph::E => vec![vec![
-            v(-1.49, -2.06),
-            v(1.49, -2.06),
-            v(1.49, -1.23),
-            v(-0.49, -1.23),
-            v(-0.49, -0.41),
-            v(1.11, -0.41),
-            v(1.11, 0.40),
-            v(-0.49, 0.40),
-            v(-0.49, 1.22),
-            v(1.49, 1.22),
-            v(1.49, 2.06),
-            v(-1.49, 2.06),
+            v(-1.41, -2.06),
+            v(1.41, -2.06),
+            v(1.41, -1.10),
+            v(-0.23, -1.10),
+            v(-0.23, -0.41),
+            v(1.03, -0.41),
+            v(1.03, 0.40),
+            v(-0.23, 0.40),
+            v(-0.23, 1.10),
+            v(1.39, 1.10),
+            v(1.39, 2.06),
+            v(-1.41, 2.06),
         ]],
         Glyph::B => {
             let mut outer = vec![v(-1.51, -2.06), v(0.19, -2.06)];

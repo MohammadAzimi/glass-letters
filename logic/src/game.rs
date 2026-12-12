@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use exact_game::{
-    math, Actions, Args, Camera, Color, Component, Data, Entity, Environment, Game, Input,
+    math, Actions, Args, Bloom, Camera, Color, Component, Data, Entity, Environment, Game, Input,
     PointerPhase, Quat, Resource, Transform, Value, Vec2, Vec3, World,
 };
 use exact_game_physics::{self as physics, Body, BounceCombine, Collider, Physics, Shape};
@@ -38,6 +38,7 @@ pub struct RenderGlyph {
 
 #[derive(Clone, Debug, Default, PartialEq, Data)]
 pub struct RenderBerry {
+    pub slot: u32,
     pub entity: Entity,
     pub radius: f32,
     pub raspberry: bool,
@@ -142,7 +143,11 @@ impl Game for GlassLetters {
         w.insert_resource(Environment {
             background: Some(Color([0.005, 0.007, 0.010])),
             fog: None,
-            bloom: None,
+            bloom: Some(Bloom {
+                threshold: 1.6,
+                intensity: 0.06,
+                radius: 1.2,
+            }),
             ..Environment::default()
         });
         w.insert_resource(Controls {
@@ -230,7 +235,7 @@ fn initial_orbit(word: bool) -> Vec2 {
     if word {
         Vec2::new(0.09, 0.12)
     } else {
-        Vec2::new(0.12, 0.10)
+        Vec2::new(0.046, 0.055)
     }
 }
 
@@ -261,7 +266,7 @@ fn refresh_camera(w: &World) {
         .glyphs
         .last()
         .map(|g| g.origin[0] + g.glyph.width() * 0.5)
-        .unwrap_or(1.49);
+        .unwrap_or(Glyph::E.width() * 0.5);
     let tangent_y = horizontal_tangent(1.0);
     let dist_y = (HEIGHT * 0.5 + 0.31) / tangent_y;
     // Allow room for the floor reflection and for the nearest face to sweep
@@ -405,44 +410,79 @@ fn shell_layer(slot: u32) -> u32 {
     1 << (slot * 2 + 1)
 }
 
-fn fill_points(glyph: Glyph, word: bool) -> Vec<Vec3> {
-    let mut points = Vec::new();
-    if glyph == Glyph::E && !word {
-        // Align each pocket with its physical shelf so the tall spine and all
-        // three arms are populated by real bodies when the scene comes to rest.
-        for z in [-0.205, 0.205] {
-            for row in 0..11 {
-                let y = -1.75 + 0.356 * row as f32;
-                for x in [-1.16, -0.79] {
-                    points.push(Vec3::new(x, y, z));
-                }
-            }
-            let wide = [-0.19, 0.19, 0.56, 0.93, 1.20];
-            let middle = [-0.19, 0.17, 0.53, 0.85];
-            for (y, arms) in [(-1.65, &wide[..]), (-0.01, &middle[..]), (1.63, &wide[..])] {
-                for &x in arms {
-                    points.push(Vec3::new(x, y, z));
-                }
-            }
-        }
-        for row in 0..10 {
-            points.push(Vec3::new(-0.975, -1.57 + 0.356 * row as f32, 0.0));
-        }
-        for y in [-1.57, 0.08, 1.70] {
-            for x in [-0.01, 0.38, 0.73] {
-                points.push(Vec3::new(x, y, 0.0));
-            }
-        }
-        return points;
+#[derive(Clone, Copy)]
+enum Fruit {
+    Blackberry,
+    Raspberry,
+    FrontFacingRaspberry,
+}
+
+fn fill_points(word: bool) -> Vec<(Vec3, Option<Fruit>)> {
+    if !word {
+        use Fruit::{Blackberry as B, FrontFacingRaspberry as O, Raspberry as R};
+        // Stagger the two layers so the fruit can lean against one another
+        // along the stem and sit at different heights on the shelves.
+        return [
+            // Stem and the upper bend.
+            (-0.97, -1.65, 0.17, B),
+            (-0.71, -1.61, -0.18, R),
+            (-0.68, -1.24, 0.18, R),
+            (-1.02, -1.20, -0.16, B),
+            (-0.91, -0.96, 0.17, B),
+            (-0.64, -0.77, -0.18, B),
+            (-1.00, -0.56, -0.16, B),
+            (-0.67, -0.50, 0.18, B),
+            (-1.02, -0.21, 0.16, B),
+            (-0.68, -0.06, -0.18, B),
+            (-0.66, 0.12, 0.19, R),
+            (-1.04, 0.24, -0.17, R),
+            (-0.81, 0.50, 0.18, B),
+            (-0.65, 0.67, -0.18, B),
+            (-1.03, 0.81, 0.15, B),
+            (-0.83, 1.09, -0.18, B),
+            (-0.62, 1.22, 0.16, O),
+            (-1.02, 1.43, -0.15, B),
+            (-0.99, 1.66, 0.16, O),
+            (-0.63, 1.70, -0.15, B),
+            // Top shelf.
+            (-0.25, 1.57, 0.14, B),
+            (0.03, 1.58, -0.18, B),
+            (0.28, 1.52, 0.15, B),
+            (0.61, 1.63, -0.16, R),
+            (0.98, 1.62, 0.17, O),
+            // Middle shelf.
+            (-0.38, -0.03, 0.17, R),
+            (-0.06, 0.00, -0.17, B),
+            (0.15, -0.01, 0.17, B),
+            (0.52, -0.02, -0.17, R),
+            (0.63, -0.02, 0.17, O),
+            // Bottom shelf.
+            (-0.45, -1.62, 0.16, B),
+            (-0.13, -1.65, -0.18, R),
+            (0.12, -1.58, 0.17, R),
+            (0.37, -1.59, -0.17, B),
+            (0.61, -1.64, 0.16, B),
+            (0.93, -1.60, -0.17, B),
+            (1.03, -1.61, 0.17, R),
+            // Supporting pockets at the upper bend and along the top shelf.
+            (-1.06, 1.67, -0.15, B),
+            (-0.76, 1.55, 0.15, O),
+            (0.01, 1.64, 0.16, B),
+            (0.98, 1.66, -0.17, R),
+        ]
+        .into_iter()
+        .map(|(x, y, z, fruit)| (Vec3::new(x, y, 0.75 * z), Some(fruit)))
+        .collect();
     }
     let lattice = 0.302;
+    let mut points = Vec::new();
     for row in 0..17 {
         for slice in 0..4 {
             for column in -7..=7 {
                 let x = lattice * (column as f32 + 0.5 * ((row + slice) % 2) as f32);
                 let y = -1.90 + lattice * 0.87 * row as f32;
                 let z = lattice * 0.866 * (slice as f32 - 1.5);
-                points.push(Vec3::new(x, y, z));
+                points.push((Vec3::new(x, y, z), None));
             }
         }
     }
@@ -459,17 +499,21 @@ fn pack(
 ) {
     let geometry = glyph_geometry(glyph);
     let mut local_index = 0;
-    for point in fill_points(glyph, word) {
+    for (point, fruit) in fill_points(word) {
         let pick = w.rand(0.0..1.0);
-        let raspberry = pick < 0.43;
+        let raspberry = match fruit {
+            Some(Fruit::Blackberry) => false,
+            Some(Fruit::Raspberry | Fruit::FrontFacingRaspberry) => true,
+            None => pick < 0.43,
+        };
         let variation = w.rand(0.0..1.0);
         let radius = match (word, raspberry) {
             (true, true) => 0.136 + 0.033 * variation,
             (true, false) => 0.113 + 0.026 * variation,
-            (false, true) => 0.174 + 0.027 * variation,
-            (false, false) => 0.159 + 0.027 * variation,
+            (false, true) => 0.233 + 0.050 * variation,
+            (false, false) => 0.218 + 0.067 * variation,
         };
-        let jitter = if word { 0.034 } else { 0.017 };
+        let jitter = if word { 0.034 } else { 0.012 };
         let local = point
             + Vec3::new(
                 w.rand(-jitter..jitter),
@@ -489,8 +533,12 @@ fn pack(
         }
         let p = origin + local;
         let mut pose = Transform::at(p.x, p.y, p.z);
-        pose.rotation = Quat::from_rotation_y(w.rand(0.0..std::f32::consts::TAU))
-            * Quat::from_rotation_x(w.rand(-1.5..1.5));
+        pose.rotation = if matches!(fruit, Some(Fruit::FrontFacingRaspberry)) {
+            Quat::from_rotation_x(w.rand(1.05..1.67)) * Quat::from_rotation_z(w.rand(-0.50..0.50))
+        } else {
+            Quat::from_rotation_y(w.rand(0.0..std::f32::consts::TAU))
+                * Quat::from_rotation_x(w.rand(-1.5..1.5))
+        };
         let layer = berry_layer(slot);
         let entity = w.spawn_named(
             format!("berry-{slot}-{local_index}"),
@@ -515,6 +563,7 @@ fn pack(
             ),
         );
         berries.push(RenderBerry {
+            slot,
             entity,
             radius,
             raspberry,
